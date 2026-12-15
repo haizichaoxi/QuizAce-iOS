@@ -1,0 +1,9 @@
+build/
+build-ios/
+*.xcodeproj
+DerivedData/
+Payload/
+*.ipa
+node_modules/
+.DS_Store
+_tmp_*
