@@ -22,6 +22,7 @@ param(
     [switch]$Private,
     [string]$OutDir = '',
     [int]$TimeoutMinutes = 30,
+    [string[]]$DeletePaths = @(),
     [switch]$ListOnly
 )
 
@@ -140,34 +141,47 @@ $branch = $repoInfo.default_branch
 if (-not $branch) { $branch = 'main' }
 "仓库: $($repoInfo.html_url)  默认分支: $branch"
 
-# ---------------------------------------------------------------- 上传文件
+# ---------------------------------------------------------------- 一次提交上传全部文件
 
-$uploaded = 0
-foreach ($f in $files) {
-    $path = "/repos/$Owner/$Repo/contents/$($f.Rel)"
-    $existing = Invoke-Api -Method GET -Path "$path`?ref=$branch" -Allow404
-    $content = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f.Full))
-    $body = @{ message = "sync: $($f.Rel)"; content = $content; branch = $branch }
-    if ($existing -and $existing.sha) {
-        if ($existing.content -and [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($existing.content)) -eq [System.IO.File]::ReadAllText($f.Full)) {
-            Write-Verbose "跳过未变化: $($f.Rel)"
-            continue
-        }
-        $body['sha'] = $existing.sha
-    }
-    Invoke-Api -Method PUT -Path $path -Body $body | Out-Null
-    $uploaded++
-    "  ↑ $($f.Rel) ($($f.Size) bytes)"
-}
-"上传完成: $uploaded 个文件"
-
-# ---------------------------------------------------------------- 触发工作流
-
+# 先记住当前最大 run id：push 触发的运行要按 id 大于它来找
 $runsBefore = Invoke-Api -Method GET -Path "/repos/$Owner/$Repo/actions/runs?branch=$branch&per_page=10"
 $maxIdBefore = 0
 if ($runsBefore.total_count -gt 0) {
     $maxIdBefore = ($runsBefore.workflow_runs | Measure-Object -Property id -Maximum).Maximum
 }
+
+# 用 Git Data API 把 16 个文件合成一次 commit：只触发一次 push 工作流，也避免并发取消。
+$ref = Invoke-Api -Method GET -Path "/repos/$Owner/$Repo/git/ref/heads/$branch"
+$baseSha = $ref.object.sha
+$baseCommit = Invoke-Api -Method GET -Path "/repos/$Owner/$Repo/git/commits/$baseSha"
+$baseTree = $baseCommit.tree.sha
+
+$treeEntries = @()
+foreach ($f in $files) {
+    $content = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f.Full))
+    $blob = Invoke-Api -Method POST -Path "/repos/$Owner/$Repo/git/blobs" -Body @{ content = $content; encoding = 'base64' }
+    $treeEntries += @{ path = $f.Rel; mode = '100644'; type = 'blob'; sha = $blob.sha }
+    "  ↑ $($f.Rel) ($($f.Size) bytes)"
+}
+foreach ($del in $DeletePaths) {
+    $treeEntries += @{ path = $del; mode = '100644'; type = 'blob'; sha = $null }
+    "  ✗ 删除 $del"
+}
+
+$newTree = Invoke-Api -Method POST -Path "/repos/$Owner/$Repo/git/trees" -Body @{ base_tree = $baseTree; tree = $treeEntries }
+$newCommit = Invoke-Api -Method POST -Path "/repos/$Owner/$Repo/git/commits" -Body @{
+    message = "sync: QuizAce-iOS"
+    tree    = $newTree.sha
+    parents = @($baseSha)
+}
+Invoke-Api -Method PATCH -Path "/repos/$Owner/$Repo/git/refs/heads/$branch" -Body @{
+    sha   = $newCommit.sha
+    force = $true
+} | Out-Null
+"提交完成: $($newCommit.sha.Substring(0, 7))  共 $($files.Count) 个文件"
+
+# ---------------------------------------------------------------- 触发工作流
+
 
 "触发工作流 $WorkflowFile ..."
 
