@@ -1,0 +1,42 @@
+name: QuizAce
+options:
+  bundleIdPrefix: com.dsh
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: bottom
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_ENABLE_MODULES: YES
+
+targets:
+  QuizAce:
+    type: application
+    platform: iOS
+    sources:
+      - path: QuizAce
+        excludes:
+          # Info.plist 由 INFOPLIST_FILE 指定；inject.js 已经由 tools/embed_js.py 内联进 InjectJS.swift
+          - Info.plist
+          - inject.js
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dsh.quizace.web
+        INFOPLIST_FILE: QuizAce/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_EMIT_LOC_STRINGS: NO
+
+schemes:
+  QuizAce:
+    build:
+      targets:
+        QuizAce: all
+    run:
+      config: Debug
+    archive:
+      config: Release
