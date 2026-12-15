@@ -1,0 +1,67 @@
+name: build-ios
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check injected script (node)
+        run: |
+          node --version
+          node --check QuizAce/inject.js
+          node tools/swift_sanity.js
+          node tools/selftest.js
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Embed inject.js
+        run: python3 tools/embed_js.py
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project QuizAce.xcodeproj \
+            -scheme QuizAce \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find build/Build/Products -name "QuizAce.app" -type d | head -n 1)
+          echo "app: $APP_PATH"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          rm -rf Payload QuizAce-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry QuizAce-unsigned.ipa Payload
+          ls -lh QuizAce-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuizAce-unsigned-ipa
+          path: QuizAce-unsigned.ipa
+          if-no-files-found: error
