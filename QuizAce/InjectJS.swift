@@ -27,8 +27,10 @@ enum InjectJS {
     threshold: 0.72,   // 题干相似度阈值
     optionScore: 0.62, // 答案文本 -> 屏幕选项 的匹配阈值
     auto: false,
-    gap: 800,          // 自动答题每一步之间的间隔(ms)
-    scanMs: 900,       // 轮询间隔(ms)
+    gap: 300,          // 自动答题每一步之间的间隔(ms)，可设 100–1000
+    gapMin: 100,
+    gapMax: 1000,
+    scanMs: 600,       // 轮询间隔(ms)
     remoteTtl: 4000,   // 子 frame 解析结果有效期(ms)
     maxOptions: 8,
     rounds: 0,         // 计划做几套；0 = 不限
@@ -980,7 +982,7 @@ enum InjectJS {
       return;
     }
 
-    var status = '题库助手 · ' + roundLabel() + (CONFIG.auto ? ' · 自动' : ' · 仅显示');
+    var status = '题库助手 · ' + roundLabel() + (CONFIG.auto ? ' · 自动 ' + CONFIG.gap + 'ms' : ' · 仅显示');
     if (fromRemote) status += ' · 子页面';
     if (result && result.ok) status += ' · 命中 ' + Math.round(result.score * 100) + '%';
     else if (result && result.why) status += ' · ' + result.why;
@@ -1211,7 +1213,7 @@ enum InjectJS {
   function scanOnce(force) {
     if (!IS_TOP) { childScan(); return; }
     var now = Date.now();
-    if (!force && now - lastScanAt < Math.max(200, CONFIG.scanMs - 100)) return;
+    if (!force && now - lastScanAt < 150) return;
     lastScanAt = now;
     buildPanel();
     if (paused) { setStatus('已暂停'); return; }
@@ -1356,7 +1358,24 @@ enum InjectJS {
         var cached = WIN.localStorage && WIN.localStorage.getItem('qza_bank_v1');
         if (cached) setBankText(cached);
       } catch (e) {}
+      // 页面变化即时扫描（题目切换不用等轮询）
+      try {
+        if (WIN.MutationObserver && DOC.body) {
+          var pending = false;
+          var observer = new WIN.MutationObserver(function () {
+            if (pending) return;
+            pending = true;
+            setTimeout(function () { pending = false; scanOnce(false); }, 120);
+          });
+          observer.observe(DOC.body, { childList: true, subtree: true, characterData: true });
+        }
+      } catch (e) {}
       setInterval(function () { scanOnce(false); }, CONFIG.scanMs);
+      // 自动答题的快速推进（点击间隔由 CONFIG.gap 控制）
+      setInterval(function () {
+        if (!CONFIG.auto || paused) return;
+        if (lastParsed && lastResult) runAuto(lastParsed, lastResult, !!lastParsed.fromRemote);
+      }, 50);
       setTimeout(function () { scanOnce(true); }, 250);
     } else {
       setInterval(childScan, CONFIG.scanMs);
@@ -1386,10 +1405,14 @@ enum InjectJS {
       return CONFIG.display;
     },
     settings: function () {
-      return { rounds: CONFIG.rounds, done: CONFIG.done, display: CONFIG.display, auto: CONFIG.auto };
+      return { rounds: CONFIG.rounds, done: CONFIG.done, display: CONFIG.display, auto: CONFIG.auto, gap: CONFIG.gap };
     },
     setThreshold: function (v) { CONFIG.threshold = Number(v) || CONFIG.threshold; },
-    setGap: function (v) { CONFIG.gap = Math.max(100, Number(v) || CONFIG.gap); },
+    setGap: function (v) {
+      var n = parseInt(v, 10) || CONFIG.gap;
+      CONFIG.gap = Math.min(CONFIG.gapMax, Math.max(CONFIG.gapMin, n));
+      return CONFIG.gap;
+    },
     scan: function () { scanOnce(true); },
     bankSize: function () { return bank.length; },
     stats: function () {

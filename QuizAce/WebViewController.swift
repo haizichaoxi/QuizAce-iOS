@@ -26,6 +26,7 @@ final class WebViewController: UIViewController {
     private var autoOn = false
     private var rounds = 0            // 计划做几套；0 = 不限
     private var doneRounds = 0
+    private var gap = 300             // 点击间隔(ms)，100–1000
     private var displayMode = "all"   // all / answer / none
     private var bankText: String?
     private var bankCount = 0
@@ -54,6 +55,8 @@ final class WebViewController: UIViewController {
         autoOn = defaults.bool(forKey: autoKey)
         autoButton.setTitle(autoOn ? "自动:开" : "自动:关", for: .normal)
         rounds = defaults.integer(forKey: "qza_rounds")
+        let savedGap = defaults.integer(forKey: "qza_gap")
+        gap = savedGap >= 100 ? min(1000, savedGap) : 300
         displayMode = defaults.string(forKey: "qza_display") ?? "all"
         updateRoundsButton()
         updateDisplayButton()
@@ -108,7 +111,7 @@ final class WebViewController: UIViewController {
         let urlButton = makeButton("网址", action: #selector(editURL))
         let bankButton = makeButton("题库", action: #selector(importBank))
         autoButton = makeButton("自动:关", action: #selector(toggleAuto))
-        roundsButton = makeButton("次数:不限", action: #selector(editRounds))
+        roundsButton = makeButton("设置", action: #selector(editSettings))
         displayButton = makeButton("显示:全", action: #selector(toggleDisplay))
         let reloadButton = makeButton("刷新", action: #selector(reloadPage))
         [urlButton, bankButton, autoButton, roundsButton, displayButton, reloadButton].forEach { stack.addArrangedSubview($0) }
@@ -168,6 +171,7 @@ final class WebViewController: UIViewController {
         } else {
             parts.append("不限套数")
         }
+        parts.append("间隔 \(gap)ms")
         parts.append(displayLabel())
         parts.append(autoOn ? "自动开" : "自动关")
         infoLabel.text = parts.joined(separator: " · ")
@@ -396,23 +400,42 @@ final class WebViewController: UIViewController {
 
     // MARK: - 套数与显示
 
-    @objc private func editRounds() {
-        let alert = UIAlertController(title: "做题套数", message: "1–100；输入 0 表示不限", preferredStyle: .alert)
+    @objc private func editSettings() {
+        let alert = UIAlertController(title: "答题设置",
+                                      message: "套数 1–100（0 = 不限）\n点击间隔 100–1000 毫秒",
+                                      preferredStyle: .alert)
         alert.addTextField { field in
+            field.placeholder = "套数 1-100"
             field.text = String(self.rounds)
+            field.keyboardType = .numberPad
+            field.textAlignment = .center
+        }
+        alert.addTextField { field in
+            field.placeholder = "点击间隔 100-1000 ms"
+            field.text = String(self.gap)
             field.keyboardType = .numberPad
             field.textAlignment = .center
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self, weak alert] _ in
             guard let self = self else { return }
-            let text = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespaces)
-            var value = Int(text) ?? 0
+            let fields = alert?.textFields ?? []
+            let roundsText = (fields.count > 0 ? fields[0].text : nil) ?? ""
+            let gapText = (fields.count > 1 ? fields[1].text : nil) ?? ""
+
+            var value = Int(roundsText.trimmingCharacters(in: .whitespaces)) ?? 0
             if value < 0 { value = 0 }
             if value > 100 { value = 100 }
             self.rounds = value
             self.doneRounds = 0
             self.defaults.set(value, forKey: "qza_rounds")
+
+            var gapValue = Int(gapText.trimmingCharacters(in: .whitespaces)) ?? 300
+            if gapValue < 100 { gapValue = 100 }
+            if gapValue > 1000 { gapValue = 1000 }
+            self.gap = gapValue
+            self.defaults.set(gapValue, forKey: "qza_gap")
+
             self.updateRoundsButton()
             self.syncSettingsToPage()
             self.updateInfo()
@@ -431,7 +454,7 @@ final class WebViewController: UIViewController {
     }
 
     private func updateRoundsButton() {
-        roundsButton.setTitle(rounds > 0 ? "次数:\(rounds)" : "次数:不限", for: .normal)
+        roundsButton.setTitle("设置", for: .normal)
     }
 
     private func updateDisplayButton() {
@@ -445,7 +468,7 @@ final class WebViewController: UIViewController {
     }
 
     private func syncSettingsToPage() {
-        let js = "window.QZA && window.QZA.setRounds(\(rounds)); window.QZA && window.QZA.setDisplay('\(displayMode)'); 0"
+        let js = "window.QZA && window.QZA.setRounds(\(rounds)); window.QZA && window.QZA.setGap(\(gap)); window.QZA && window.QZA.setDisplay('\(displayMode)'); 0"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -583,6 +606,10 @@ extension WebViewController: WKScriptMessageHandler {
         }
         if let value = body["done"] as? Int, value >= 0 {
             doneRounds = value
+        }
+        if let value = body["gap"] as? Int, value >= 100 {
+            gap = min(1000, value)
+            defaults.set(gap, forKey: "qza_gap")
         }
         if let mode = body["display"] as? String, ["all", "answer", "none"].contains(mode) {
             displayMode = mode

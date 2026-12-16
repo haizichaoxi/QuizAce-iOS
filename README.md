@@ -12,6 +12,7 @@ iOS 没有 Android 那样的无障碍服务，不能读别的 App、也不能自
 - 题库匹配：题干归一化 + bigram 相似度，答非所问时宁可显示「未命中」也不乱点；同一题干对应多套选项时按屏幕选项集挑最吻合的一条。
 - 题型：单选、多选（`A;B;C` / `ACD`）、判断（答案写作`对/错`、`是/否`、`正确/错误`、`√/×` 都能对应）。
 - **字母与文本分行**（如 `A.` 与选项文字是两个 div）也能解析；选项行末尾粘连的「错题集/确定」等按钮文字会被剔除；`label[for]` 关联的 radio 能精确定位，不会点错选项。
+- **点击间隔**：「设置」里可调 100–1000ms（默认 300ms）；页面变化用 MutationObserver 即时触发解析，自动流程另有 50ms 快 tick，实际每题约 0.6–1 秒。
 - **做题套数**：工具栏「次数」可设 1–100 套（0 = 不限），做满自动停止；「显示」可切换 全部 / 只答案 / 不显示，最后一题没有「下一题」时会自动点「交卷」，报告页自动点「再做一套」进入下一套。
 - **iframe**：脚本注入所有 frame。培训系统把题目放在 iframe 里时，子 frame 把题干/选项 `postMessage` 给顶层，顶层负责匹配与面板，点选指令再转发回子 frame。
 - 防卡死：处理页面的 `alert/confirm/prompt`，避免系统弹一句提示就把答题流程挂住。
@@ -28,7 +29,7 @@ QuizAce/Info.plist               含 ATS 放宽（培训系统常是 http/自签
 tools/bank2json.py               xlsx / QACE1 .dat → bank.json
 tools/embed_js.py                inject.js → InjectJS.swift（带反向校验）
 tools/dom-shim.js                极简 DOM 仿真，供本地跑注入脚本
-tools/selftest.js                inject.js 自测：94 项
+tools/selftest.js                inject.js 自测：99 项
 tools/swift_sanity.js            Swift 源码括号/字符串结构自检（没有 Xcode 时的兜底）
 tools/publish_github.ps1         无 git 也能发布：REST API 建仓/上传/触发/下载 IPA
 data/sample-bank.json            内置示例题库（2623 题，可直接导入试跑）
@@ -100,7 +101,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish_github.ps1 -To
 
 ```bash
 node --check QuizAce/inject.js     # 语法
-node tools/selftest.js             # 94 项：匹配、解析、面板、自动点选、iframe 中继、.dat、异常输入、性能
+node tools/selftest.js             # 99 项：匹配、解析、面板、自动点选、iframe 中继、.dat、异常输入、性能
 node tools/swift_sanity.js         # Swift 括号/字符串结构
 python3 tools/embed_js.py          # 改完 inject.js 后必须重新生成 InjectJS.swift
 ```
@@ -124,7 +125,7 @@ python3 tools/embed_js.py          # 改完 inject.js 后必须重新生成 Inje
 
 ## 已验证（GitHub Actions 实跑）
 
-- 运行环境 `macos-15` + Xcode 16（`DTSDKName=iphoneos18.5`），日志中出现 `通过 94 项`（注入脚本自测）与 `** BUILD SUCCEEDED **`。
+- 运行环境 `macos-15` + Xcode 16（`DTSDKName=iphoneos18.5`），日志中出现 `通过 99 项`（注入脚本自测）与 `** BUILD SUCCEEDED **`。
 - 产物 `QuizAce-unsigned.ipa` 约 64 KB：`Payload/QuizAce.app/QuizAce`（arm64，242 KB）+ `Info.plist`（`MinimumOSVersion 15.0`、`CFBundleIdentifier com.dsh.quizace.web`、`NSAllowsArbitraryLoads`），未签名，可直接交给 Sideloadly / AltStore。
 - 可执行文件内可检索到 `__quizace_v2__`、`window.QZA`、`qza_bank_v1`，确认注入脚本已编进 IPA。
 
