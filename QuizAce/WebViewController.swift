@@ -16,12 +16,17 @@ final class WebViewController: UIViewController {
 
     private var webView: WKWebView!
     private var autoButton: UIButton!
+    private var roundsButton: UIButton!
+    private var displayButton: UIButton!
     private var infoLabel: UILabel!
     private var scriptBridge: ScriptBridge?
 
     // MARK: - 状态
 
     private var autoOn = false
+    private var rounds = 0            // 计划做几套；0 = 不限
+    private var doneRounds = 0
+    private var displayMode = "all"   // all / answer / none
     private var bankText: String?
     private var bankCount = 0
     private var lastMatched = false
@@ -48,6 +53,10 @@ final class WebViewController: UIViewController {
         loadBankFromDisk()
         autoOn = defaults.bool(forKey: autoKey)
         autoButton.setTitle(autoOn ? "自动:开" : "自动:关", for: .normal)
+        rounds = defaults.integer(forKey: "qza_rounds")
+        displayMode = defaults.string(forKey: "qza_display") ?? "all"
+        updateRoundsButton()
+        updateDisplayButton()
         updateInfo()
         loadInitialURL()
     }
@@ -92,15 +101,17 @@ final class WebViewController: UIViewController {
         let stack = UIStackView()
         stack.axis = .horizontal
         stack.distribution = .fillEqually
-        stack.spacing = 6
+        stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(stack)
 
         let urlButton = makeButton("网址", action: #selector(editURL))
         let bankButton = makeButton("题库", action: #selector(importBank))
         autoButton = makeButton("自动:关", action: #selector(toggleAuto))
+        roundsButton = makeButton("次数:不限", action: #selector(editRounds))
+        displayButton = makeButton("显示:全", action: #selector(toggleDisplay))
         let reloadButton = makeButton("刷新", action: #selector(reloadPage))
-        [urlButton, bankButton, autoButton, reloadButton].forEach { stack.addArrangedSubview($0) }
+        [urlButton, bankButton, autoButton, roundsButton, displayButton, reloadButton].forEach { stack.addArrangedSubview($0) }
 
         infoLabel = UILabel()
         infoLabel.font = .systemFont(ofSize: 11)
@@ -136,7 +147,9 @@ final class WebViewController: UIViewController {
     private func makeButton(_ title: String, action: Selector) -> UIButton {
         let button = UIButton(type: .system)
         button.setTitle(title, for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        button.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.titleLabel?.minimumScaleFactor = 0.7
         button.backgroundColor = .tertiarySystemBackground
         button.layer.cornerRadius = 8
         button.addTarget(self, action: action, for: .touchUpInside)
@@ -150,8 +163,22 @@ final class WebViewController: UIViewController {
         if bankCount > 0 {
             parts.append(lastMatched ? "命中 \(lastScore)%" : "未命中当前题")
         }
+        if rounds > 0 {
+            parts.append("第 \(min(doneRounds + 1, rounds))/\(rounds) 套")
+        } else {
+            parts.append("不限套数")
+        }
+        parts.append(displayLabel())
         parts.append(autoOn ? "自动开" : "自动关")
         infoLabel.text = parts.joined(separator: " · ")
+    }
+
+    private func displayLabel() -> String {
+        switch displayMode {
+        case "answer": return "显示答案"
+        case "none": return "不显示"
+        default: return "显示全部"
+        }
     }
 
     // MARK: - 网址
@@ -367,6 +394,61 @@ final class WebViewController: UIViewController {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
+    // MARK: - 套数与显示
+
+    @objc private func editRounds() {
+        let alert = UIAlertController(title: "做题套数", message: "1–100；输入 0 表示不限", preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = String(self.rounds)
+            field.keyboardType = .numberPad
+            field.textAlignment = .center
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self, weak alert] _ in
+            guard let self = self else { return }
+            let text = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespaces)
+            var value = Int(text) ?? 0
+            if value < 0 { value = 0 }
+            if value > 100 { value = 100 }
+            self.rounds = value
+            self.doneRounds = 0
+            self.defaults.set(value, forKey: "qza_rounds")
+            self.updateRoundsButton()
+            self.syncSettingsToPage()
+            self.updateInfo()
+        })
+        present(alert, animated: true)
+    }
+
+    @objc private func toggleDisplay() {
+        let order = ["all", "answer", "none"]
+        let index = order.firstIndex(of: displayMode) ?? 0
+        displayMode = order[(index + 1) % order.count]
+        defaults.set(displayMode, forKey: "qza_display")
+        updateDisplayButton()
+        syncSettingsToPage()
+        updateInfo()
+    }
+
+    private func updateRoundsButton() {
+        roundsButton.setTitle(rounds > 0 ? "次数:\(rounds)" : "次数:不限", for: .normal)
+    }
+
+    private func updateDisplayButton() {
+        let label: String
+        switch displayMode {
+        case "answer": label = "显示:答"
+        case "none": label = "显示:隐"
+        default: label = "显示:全"
+        }
+        displayButton.setTitle(label, for: .normal)
+    }
+
+    private func syncSettingsToPage() {
+        let js = "window.QZA && window.QZA.setRounds(\(rounds)); window.QZA && window.QZA.setDisplay('\(displayMode)'); 0"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     // MARK: - 工具
 
     private static func boolValue(_ any: Any?) -> Bool? {
@@ -395,6 +477,7 @@ extension WebViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pushBank()
         syncAutoToPage()
+        syncSettingsToPage()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -493,6 +576,18 @@ extension WebViewController: WKScriptMessageHandler {
             autoOn = auto
             defaults.set(autoOn, forKey: autoKey)
             autoButton.setTitle(autoOn ? "自动:开" : "自动:关", for: .normal)
+        }
+        if let value = body["rounds"] as? Int, value >= 0 {
+            rounds = value
+            updateRoundsButton()
+        }
+        if let value = body["done"] as? Int, value >= 0 {
+            doneRounds = value
+        }
+        if let mode = body["display"] as? String, ["all", "answer", "none"].contains(mode) {
+            displayMode = mode
+            defaults.set(mode, forKey: "qza_display")
+            updateDisplayButton()
         }
         updateInfo()
     }

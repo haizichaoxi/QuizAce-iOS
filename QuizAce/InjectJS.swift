@@ -30,7 +30,10 @@ enum InjectJS {
     gap: 800,          // 自动答题每一步之间的间隔(ms)
     scanMs: 900,       // 轮询间隔(ms)
     remoteTtl: 4000,   // 子 frame 解析结果有效期(ms)
-    maxOptions: 8
+    maxOptions: 8,
+    rounds: 0,         // 计划做几套；0 = 不限
+    done: 0,           // 已完成套数
+    display: 'all'     // all=题干+选项+答案 / answer=只显示答案 / none=都不显示
   };
 
   var bank = [];
@@ -715,6 +718,7 @@ enum InjectJS {
 
   function fireClick(el) {
     if (!el) return;
+    if (window.__QZA_DEBUG__) console.log('[qza] fireClick', el.tagName, textOf(el));
     try { if (el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
     try {
       var opts = { bubbles: true, cancelable: true, view: WIN, button: 0 };
@@ -828,6 +832,9 @@ enum InjectJS {
 
   var CONFIRM_WORDS = ['确定', '确认', '提交本题', '提交答案', '提交', '确认答案', '确定答案', '保存'];
   var NEXT_WORDS = ['下一题', '下一道', '下一步', '继续答题', '继续', '下一个', '下一节'];
+  var SUBMIT_WORDS = ['交卷', '提交试卷', '提交答案', '完成答题'];
+  var RESTART_WORDS = ['再做一套', '再来一套', '再考一次', '再来一次', '重新开始', '重新练习', '下一套'];
+  var restartAt = 0;
 
   // ---------------------------------------------------------------- 面板
 
@@ -973,11 +980,34 @@ enum InjectJS {
       return;
     }
 
-    var status = '题库助手 · ' + (CONFIG.auto ? '自动' : '仅显示');
+    var status = '题库助手 · ' + roundLabel() + (CONFIG.auto ? ' · 自动' : ' · 仅显示');
     if (fromRemote) status += ' · 子页面';
     if (result && result.ok) status += ' · 命中 ' + Math.round(result.score * 100) + '%';
     else if (result && result.why) status += ' · ' + result.why;
     setStatus(status);
+
+    var mode = CONFIG.display || 'all';
+    if (mode === 'none') {
+      stemEl.textContent = '';
+      optionsEl.textContent = '';
+      answerEl.style.display = 'none';
+      notifyStats();
+      return;
+    }
+    if (mode === 'answer') {
+      stemEl.textContent = '';
+      optionsEl.textContent = '';
+      answerEl.style.display = 'inline-block';
+      if (result && result.ok) {
+        answerEl.className = 'qza-ans';
+        answerEl.textContent = '答案：' + picksToLetters(result, parsed) + ' ' + picksToText(result, parsed);
+      } else {
+        answerEl.className = 'qza-ans bad';
+        answerEl.textContent = '答案：' + ((result && result.why) || '未识别');
+      }
+      notifyStats();
+      return;
+    }
 
     stemEl.textContent = parsed.stem;
 
@@ -1031,7 +1061,10 @@ enum InjectJS {
         matched: !!(lastResult && lastResult.ok),
         score: lastResult ? Math.round((lastResult.score || 0) * 100) : 0,
         auto: CONFIG.auto,
-        paused: paused
+        paused: paused,
+        rounds: CONFIG.rounds,
+        done: CONFIG.done,
+        display: CONFIG.display
       };
       var sig = JSON.stringify(payload);
       if (sig === lastStats) return;
@@ -1129,10 +1162,48 @@ enum InjectJS {
       return;
     }
     if (autoState.step === 2) {
-      doButton(NEXT_WORDS, fromRemote);
-      autoState.step = 3;
+      if (doButton(NEXT_WORDS, fromRemote)) {
+        autoState.step = 3;
+      } else if (doButton(SUBMIT_WORDS, fromRemote)) {
+        // 最后一题没有「下一题」，直接交卷
+        autoState.step = 3;
+      } else {
+        autoState.step = 4;
+      }
+      autoState.at = now;
+      return;
+    }
+    if (autoState.step === 3) {
+      // 交卷确认框 / 结果页的「确定」
+      doButton(CONFIRM_WORDS, fromRemote);
+      autoState.step = 4;
       autoState.at = now;
     }
+  }
+
+  // 答题报告页：自动再开一套
+  function maybeRestart() {
+    var now = Date.now();
+    if (now - restartAt < 5000) return;
+    var btn = findButton(RESTART_WORDS);
+    if (!btn) return;
+    restartAt = now;
+    CONFIG.done++;
+    if (CONFIG.rounds > 0 && CONFIG.done >= CONFIG.rounds) {
+      setAuto(false);
+      setStatus('已完成 ' + CONFIG.done + ' 套，自动已停止');
+      notifyStats();
+      return;
+    }
+    fireClick(btn);
+    setStatus('已完成 ' + CONFIG.done + ' 套' +
+      (CONFIG.rounds ? ' / ' + CONFIG.rounds : '') + '，开始下一套');
+    lastScanAt = 0;
+  }
+
+  function roundLabel() {
+    if (!CONFIG.rounds) return '不限套数';
+    return '第 ' + Math.min(CONFIG.done + 1, CONFIG.rounds) + '/' + CONFIG.rounds + ' 套';
   }
 
   // ---------------------------------------------------------------- 扫描
@@ -1153,8 +1224,11 @@ enum InjectJS {
     }
     var result = null;
     if (parsed) {
+      restartAt = 0;
       result = matchQuestion(parsed.stem, parsed.options.map(function (o) { return o.text; }));
       parsed.fromRemote = fromRemote;
+    } else if (CONFIG.auto && !paused) {
+      maybeRestart();
     }
     lastParsed = parsed;
     lastResult = result;
@@ -1295,6 +1369,25 @@ enum InjectJS {
     version: VERSION,
     setBankText: setBankText,
     setAuto: setAuto,
+    setRounds: function (n) {
+      var v = parseInt(n, 10) || 0;
+      if (v < 0) v = 0;
+      if (v > 100) v = 100;
+      CONFIG.rounds = v;
+      CONFIG.done = 0;
+      scanOnce(true);
+      notifyStats();
+      return CONFIG.rounds;
+    },
+    setDisplay: function (m) {
+      CONFIG.display = (m === 'answer' || m === 'none') ? m : 'all';
+      scanOnce(true);
+      notifyStats();
+      return CONFIG.display;
+    },
+    settings: function () {
+      return { rounds: CONFIG.rounds, done: CONFIG.done, display: CONFIG.display, auto: CONFIG.auto };
+    },
     setThreshold: function (v) { CONFIG.threshold = Number(v) || CONFIG.threshold; },
     setGap: function (v) { CONFIG.gap = Math.max(100, Number(v) || CONFIG.gap); },
     scan: function () { scanOnce(true); },
@@ -1306,7 +1399,10 @@ enum InjectJS {
         matched: !!(lastResult && lastResult.ok),
         score: lastResult ? Math.round((lastResult.score || 0) * 100) : 0,
         auto: CONFIG.auto,
-        paused: paused
+        paused: paused,
+        rounds: CONFIG.rounds,
+        done: CONFIG.done,
+        display: CONFIG.display
       };
     },
     _debug: {
@@ -1321,6 +1417,8 @@ enum InjectJS {
       boot: boot,
       onMessage: onMessage,
       childScan: childScan,
+      findButton: findButton,
+      maybeRestart: maybeRestart,
       scanOnce: scanOnce,
       setTop: function (v) { IS_TOP = !!v; },
       childWins: function () { return childWins.slice(); },

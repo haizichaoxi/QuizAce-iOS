@@ -74,8 +74,9 @@ class FakeElement {
   set id(v) { this.setAttribute('id', v); }
 
   get textContent() {
-    if (this.children.length) return this.children.map((c) => c.textContent).join('');
-    return this._text;
+    let out = this._text || '';
+    for (const c of this.children) out += c.textContent;
+    return out;
   }
   set textContent(v) {
     this.children = [];
@@ -83,8 +84,7 @@ class FakeElement {
   }
 
   get innerText() {
-    if (!this.children.length) return this._text;
-    let out = '';
+    let out = this._text || '';
     for (const c of this.children) {
       const t = c.innerText;
       if (!t) continue;

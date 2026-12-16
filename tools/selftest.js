@@ -542,6 +542,133 @@ console.log('\n[15] 真实平台结构（cmts 培训系统）');
   Date.now = realNow;
 }
 
+
+// ---------------------------------------------------------------- 16. 自动交卷 / 再开一套
+console.log('\n[16] 自动交卷与再开一套');
+{
+  const clock = { t: 2000000000000 };  // 远大于之前的 remote 时间，避免落到 iframe 中继缓存
+  const realNow = Date.now;
+  Date.now = () => clock.t;
+
+  const q = bank[0];
+  const wrap = h('div', { class: 'wrap' });
+  const title = h('div', { class: 'title' });
+  title.appendChild(h('div', { class: 'type', text: '单选' }));
+  title.appendChild(h('div', { class: 'tcontent rich-text-style', text: q.s }));
+  wrap.appendChild(title);
+  q.o.forEach((text, i) => {
+    const id = 'lq-' + i;
+    const label = h('label', { class: 'opt', attrs: { for: id } });
+    const box = h('div', { class: 'rich box' });
+    box.appendChild(h('div', { class: 'order', text: String.fromCharCode(65 + i) + '.' }));
+    box.appendChild(h('div', { class: 'rich-text-style options-text', text: text }));
+    label.appendChild(box);
+    wrap.appendChild(label);
+    const input = doc.createElement('input');
+    input.type = 'radio';
+    input.name = 'lq';
+    input.id = id;
+    wrap.appendChild(input);
+  });
+  const confirmBtn = h('div', { class: 'btn', text: '确定', attrs: { role: 'button' } });
+  const submitBtn = h('div', { class: 'btn', text: '交卷', attrs: { role: 'button' } });
+  wrap.appendChild(confirmBtn);
+  wrap.appendChild(submitBtn);
+  mount([wrap]);
+
+  let confirmClicks = 0, submitClicks = 0;
+  confirmBtn.addEventListener('click', () => { confirmClicks++; });
+  submitBtn.addEventListener('click', () => { submitClicks++; });
+
+  T.config.gap = 5;
+  T.config.scanMs = 0;
+  QZA.setBankText(JSON.stringify(bank));
+  QZA.setAuto(true);
+  clock.t += 100; QZA.scan();
+  clock.t += 10; QZA.scan();
+  clock.t += 10; QZA.scan();
+  clock.t += 10; QZA.scan();
+
+  const radios = doc.querySelectorAll('input[type="radio"]');
+  check('最后一题自动选中答案', radios.some((r) => r.checked), JSON.stringify(radios.map((r) => r.checked)));
+  check('点了「确定」', confirmClicks >= 1, String(confirmClicks));
+  check('没有下一题时会点「交卷」', submitClicks >= 1, String(submitClicks));
+
+  const report = h('div', { class: 'report', text: '答题报告 5/5 正确率 100%' });
+  const againBtn = h('div', { class: 'btn', text: '再做一套', attrs: { role: 'button' } });
+  let againClicks = 0;
+  againBtn.addEventListener('click', () => { againClicks++; });
+  report.appendChild(againBtn);
+  mount([report]);
+  clock.t += 100;
+  QZA.scan();
+  check('报告页自动点「再做一套」', againClicks >= 1, String(againClicks));
+
+  QZA.setAuto(false);
+  Date.now = realNow;
+}
+
+
+// ---------------------------------------------------------------- 17. 套数控制与显示模式
+console.log('\n[17] 套数控制与显示模式');
+{
+  const clock = { t: 2100000000000 };
+  const realNow = Date.now;
+  Date.now = () => clock.t;
+  T.config.gap = 5;
+  T.config.scanMs = 0;
+  T.setTop(true);
+  QZA.setBankText(JSON.stringify(bank));
+
+  questionPage(bank[0]);
+  QZA.setAuto(false);
+  const panel = doc.documentElement.querySelector('#qza-panel');
+  const stemEl = panel.querySelector('.qza-stem');
+  const optsEl = panel.querySelector('.qza-opts');
+  const ansEl = panel.querySelector('.qza-ans');
+
+  QZA.setDisplay('answer');
+  QZA.scan();
+  check('只显示答案：题干隐藏', stemEl.textContent === '', JSON.stringify(stemEl.textContent).slice(0, 40));
+  check('只显示答案：选项隐藏', optsEl.textContent === '', JSON.stringify(optsEl.textContent).slice(0, 40));
+  check('只显示答案：答案可见', ansEl.style.display === 'inline-block' && /答案：/.test(ansEl.textContent), ansEl.textContent);
+
+  QZA.setDisplay('none');
+  QZA.scan();
+  check('隐藏模式：答案也隐藏', ansEl.style.display === 'none');
+
+  QZA.setDisplay('all');
+  QZA.scan();
+  check('全部显示：题干恢复', stemEl.textContent.length > 0);
+
+  // 套数：做 2 套后停止
+  QZA.setRounds(2);
+  QZA.setAuto(true);
+  let restarts = 0;
+  const report = h('div', { class: 'report', text: '答题报告 5/5 正确率 100%' });
+  const again = h('div', { class: 'btn', text: '再做一套', attrs: { role: 'button' } });
+  again.addEventListener('click', () => { restarts++; });
+  report.appendChild(again);
+
+  mount([report]);
+  clock.t += 100;
+  QZA.scan();
+  check('第 1 套完成后自动再开一套', restarts === 1, String(restarts));
+  eq('完成套数=1', QZA.stats().done, 1);
+
+  mount([report]);
+  clock.t += 6000;
+  QZA.scan();
+  check('达到设定套数后自动停止', QZA.stats().auto === false, JSON.stringify(QZA.stats()));
+  check('达到套数后不再点再做一套', restarts === 1, String(restarts));
+  eq('完成套数=2', QZA.stats().done, 2);
+
+  QZA.setAuto(false);
+  QZA.setRounds(0);
+  QZA.setDisplay('all');
+  Date.now = realNow;
+}
+
 // ---------------------------------------------------------------- 汇总
 console.log('\n========================================');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
