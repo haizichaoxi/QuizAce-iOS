@@ -484,6 +484,64 @@ console.log('\n[14] 页头导航干扰');
   check('有页头时仍能命中文库', QZA.stats().matched === true, JSON.stringify(QZA.stats()));
 }
 
+
+// ---------------------------------------------------------------- 15. 真实平台结构（成都轨道 cmts）
+console.log('\n[15] 真实平台结构（cmts 培训系统）');
+{
+  const wrap = h('div', { class: 'question' });
+  const title = h('div', { class: 'title' });
+  title.appendChild(h('div', { class: 'type', text: '单选' }));
+  title.appendChild(h('div', { class: 'tcontent rich-text-style', text: '一节车辆一般停放制动压力开关有（）个。' }));
+  wrap.appendChild(title);
+
+  ['1', '2', '3', '4'].forEach((text, i) => {
+    const letter = String.fromCharCode(65 + i);
+    const id = 'opt-' + i;
+    const label = h('label', { class: 'opt', attrs: { for: id } });
+    const box = h('div', { class: 'rich box' });
+    box.appendChild(h('div', { class: 'order', text: letter + '.' }));
+    box.appendChild(h('div', { class: 'rich-text-style options-text', text: text }));
+    label.appendChild(box);
+    wrap.appendChild(label);
+    const input = doc.createElement('input');
+    input.type = 'radio';
+    input.name = 'q15';
+    input.id = id;
+    input.value = String(i);
+    wrap.appendChild(input);
+  });
+  wrap.appendChild(h('div', { class: 'actions', text: '错题集' }));
+  wrap.appendChild(h('button', { text: '确定' }));
+  mount([wrap]);
+
+  const p = T.parsePage();
+  check('字母/文本分行的结构可解析', !!p, describe(p));
+  eq('选项文本 1-4', p ? p.options.map((o) => o.text) : null, ['1', '2', '3', '4']);
+  eq('选项字母 A-D', p ? p.options.map((o) => o.label) : null, ['A', 'B', 'C', 'D']);
+  check('题干不含"单选"', p && p.stem === '一节车辆一般停放制动压力开关有（）个。', p && p.stem);
+
+  T.setBank(bank);
+  QZA.setAuto(false);
+  QZA.scan();
+  check('命中真实题库', QZA.stats().matched === true, JSON.stringify(QZA.stats()));
+  eq('答案 A → 索引 0', T.state().lastResult && T.state().lastResult.picks, [0]);
+
+  const clock = { t: 1700000000000 };
+  const realNow = Date.now;
+  Date.now = () => clock.t;
+  T.config.gap = 5;
+  QZA.setAuto(true);
+  clock.t += 100; QZA.scan();
+  clock.t += 10; QZA.scan();
+  clock.t += 10; QZA.scan();
+  clock.t += 10; QZA.scan();
+  const radios = doc.querySelectorAll('input[type="radio"]');
+  check('label[for] 能正确定位并只勾选答案', radios[0].checked && !radios[1].checked && !radios[2].checked && !radios[3].checked,
+    JSON.stringify(radios.map((r) => r.checked)));
+  QZA.setAuto(false);
+  Date.now = realNow;
+}
+
 // ---------------------------------------------------------------- 汇总
 console.log('\n========================================');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');

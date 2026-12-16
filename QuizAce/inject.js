@@ -309,13 +309,28 @@
     return null;
   }
 
+  function cleanOptionText(t) {
+    if (!t) return '';
+    var s = String(t).trim();
+    // 选项末尾可能粘着页面按钮文字（如 "4错题集确定"），去掉后仍有内容才采用
+    var stripped = s.replace(/\s*(?:错题集|错题本|收藏|纠错|查看解析|答题卡|交卷|上一题|下一题|确定|提交)\s*$/, '').trim();
+    return stripped || s;
+  }
+
   function mergeLabelLines(lines) {
     var out = [];
+    var loneRe = /^(?:[A-F]|[（(]\s*[A-F]\s*[)）])\s*[.、．)）:：]?$/;
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i];
-      if (/^[A-F]$/.test(l) && i + 1 < lines.length &&
-          lines[i + 1].length <= 120 && !parseOptionText(lines[i + 1])) {
-        out.push(l + '. ' + lines[i + 1]);
+      // 单独一行的选项标记（"A" / "A." / "A、" / "（A）"）与下一行文本合并
+      var nextIsOption = false;
+      if (i + 1 < lines.length) {
+        nextIsOption = loneRe.test(lines[i + 1]) || !!parseOptionText(lines[i + 1]);
+      }
+      if (loneRe.test(l) && i + 1 < lines.length && !nextIsOption &&
+          lines[i + 1].length <= 120 && !isNoiseLine(lines[i + 1])) {
+        var letter = (/[A-F]/.exec(l))[0];
+        out.push(letter + '. ' + lines[i + 1]);
         i++;
       } else {
         out.push(l);
@@ -364,7 +379,7 @@
       var last = options[options.length - 1];
       if (last && opt.label === last.label) continue;
       if (options.length && opt.label === 'A') break;
-      options.push({ label: opt.label, text: opt.text });
+      options.push({ label: opt.label, text: cleanOptionText(opt.text) });
       if (options.length >= CONFIG.maxOptions) break;
     }
     if (options.length < 2) return null;
@@ -516,10 +531,145 @@
     }
   }
 
+  // ---------- 按 DOM 结构取选项（支持"字母 / 文本"分成两个元素的布局）----------
+
+  function classHas(el, sub) {
+    var cls = (el && el.className) ? String(el.className).toLowerCase() : '';
+    return cls.indexOf(sub) >= 0;
+  }
+
+  function findDescendantByClass(root, sub) {
+    if (!root || !root.children) return null;
+    for (var i = 0; i < root.children.length; i++) {
+      var child = root.children[i];
+      if (classHas(child, sub)) return child;
+      var deep = findDescendantByClass(child, sub);
+      if (deep) return deep;
+    }
+    return null;
+  }
+
+  function rowParts(row) {
+    var orderEl = findDescendantByClass(row, 'order') || findDescendantByClass(row, 'order-num') ||
+      findDescendantByClass(row, 'index') || findDescendantByClass(row, 'num');
+    var textEl = findDescendantByClass(row, 'options-text') || findDescendantByClass(row, 'option-text') ||
+      findDescendantByClass(row, 'optioncontent') || findDescendantByClass(row, 'text');
+    var full = collapse(row.innerText || row.textContent || '');
+    var letter = '';
+    if (orderEl) {
+      var m = /([A-F])/.exec(collapse(orderEl.innerText || orderEl.textContent || ''));
+      if (m) letter = m[1];
+    }
+    if (!letter) {
+      // 没有单独的字母元素时，从行首文本里认 "A." / "（A）"
+      var m2 = /^(?:[（(]\s*([A-F])\s*[)）]|([A-F])\s*[.、．)）:：]|([A-F])\s+)/.exec(full);
+      if (m2) letter = m2[1] || m2[2] || m2[3];
+    }
+    var text = '';
+    if (textEl) text = collapse(textEl.innerText || textEl.textContent || '');
+    if (!text) {
+      text = full;
+      if (letter) {
+        text = text.replace(new RegExp('^\\s*[（(]\\s*' + letter + '\\s*[)）]\\s*'), '');
+        text = text.replace(new RegExp('^\\s*' + letter + '\\s*[.、．)）:：]?\\s*'), '');
+      }
+    }
+    return { label: letter, text: cleanOptionText(text) };
+  }
+
+  function inputLabelRow(input) {
+    var id = (input.getAttribute) ? input.getAttribute('id') : '';
+    if (id) {
+      var byFor = null;
+      try { byFor = DOC.querySelector('label[for="' + id + '"]'); } catch (e) { byFor = null; }
+      if (byFor) return byFor;
+    }
+    var node = input.parentNode;
+    for (var d = 0; d < 4 && node; d++, node = node.parentNode) {
+      if (node.tagName === 'LABEL') return node;
+    }
+    return null;
+  }
+
+  function findStemFromDom() {
+    var selectors = ['[class*="tcontent"]', '.stem', '[class*="stem"]', '[class*="question-title"]', '.subject'];
+    for (var s = 0; s < selectors.length; s++) {
+      var list = [];
+      try { list = DOC.querySelectorAll(selectors[s]); } catch (e) { list = []; }
+      for (var i = 0; i < list.length; i++) {
+        if (isQza(list[i])) continue;
+        var t = collapse(list[i].innerText || list[i].textContent || '');
+        if (t.length >= 4 && t.length <= 320) return cleanStem(t);
+      }
+    }
+    return '';
+  }
+
+  function cleanStem(t) {
+    var s = collapse(t);
+    s = s.replace(/^(?:单选题|多选题|判断题|填空题|简答题|不定项选择题|不定项|单选|多选|判断)\s*[（(]?\s*\d*\s*分?\s*[)）]?\s*/, '');
+    return s.slice(0, 320);
+  }
+
+  function analyzeDomRows() {
+    if (!DOC || !DOC.querySelectorAll) return null;
+    var inputs = [];
+    try { inputs = DOC.querySelectorAll('input[type="radio"], input[type="checkbox"]'); } catch (e) { return null; }
+    var seen = [];
+    var picked = [];
+    for (var i = 0; i < inputs.length; i++) {
+      var input = inputs[i];
+      if (isQza(input)) continue;
+      var row = inputLabelRow(input);
+      if (!row || seen.indexOf(row) >= 0) continue;
+      seen.push(row);
+      var parts = rowParts(row);
+      if (!parts.text) continue;
+      picked.push({ label: parts.label, text: parts.text, el: row });
+    }
+    if (picked.length < 2) return null;
+
+    var hasLetters = true;
+    for (var k = 0; k < picked.length; k++) {
+      if (!/^[A-F]$/.test(picked[k].label)) { hasLetters = false; break; }
+    }
+    if (!hasLetters) {
+      for (var n = 0; n < picked.length; n++) picked[n].label = String.fromCharCode(65 + n);
+    }
+
+    var start = 0;
+    while (start < picked.length && picked[start].label !== 'A') start++;
+    var options = picked.slice(start);
+    for (var x = 1; x < options.length; x++) {
+      if (options[x].label.charCodeAt(0) <= options[x - 1].label.charCodeAt(0)) {
+        options.length = x;
+        break;
+      }
+    }
+    if (options.length < 2) return null;
+
+    var stem = findStemFromDom();
+    if (!stem) {
+      var scope = commonAncestor(options[0].el, options[options.length - 1].el);
+      var lines = textLines(scope || DOC.body);
+      var cut = 0;
+      for (var j = 0; j < lines.length; j++) {
+        if (/^(?:[A-F]|[（(]\s*[A-F]\s*[)）])\s*[.、．)）:：]?$/.test(lines[j])) { cut = j; break; }
+      }
+      stem = stemFromLines(lines, cut);
+    }
+    return { stem: stem, options: options, start: 0, fromDom: true };
+  }
+
   function parsePage() {
     if (!DOC || !DOC.body) return null;
     var lines = mergeLabelLines(textLines(DOC.body));
-    var parsed = analyzeLines(lines);
+    var textParsed = analyzeLines(lines);
+    var domParsed = null;
+    try { domParsed = analyzeDomRows(); } catch (e) { domParsed = null; }
+    var parsed = null;
+    if (domParsed && (!textParsed || domParsed.options.length >= textParsed.options.length)) parsed = domParsed;
+    else parsed = textParsed;
     var cands = null;
     try { cands = collectOptionCands(); } catch (e) { cands = null; }
     if (!parsed) {
@@ -529,7 +679,8 @@
     } else {
       attachEls(parsed.options, cands);
       // 整页 innerText 可能混进页头/导航；题目块内有 DOM 结构时，用范围更小的题干覆盖明显偏长的结果
-      if (cands && cands.length >= 2) {
+      // （DOM 结构里已经精确取到题干的就不覆盖）
+      if (!parsed.fromDom && cands && cands.length >= 2) {
         var scoped = analyzeCands(cands);
         if (scoped && scoped.stem) {
           var textStem = parsed.stem || '';
@@ -549,6 +700,7 @@
       var alt2 = analyzeCands(cands);
       if (alt2 && alt2.stem) parsed.stem = alt2.stem;
     }
+    if (!parsed.stem) parsed.stem = findStemFromDom();
     if (!parsed.stem || parsed.options.length < 2) return null;
     return parsed;
   }
@@ -583,9 +735,17 @@
     if (!el) return null;
     if (el.tagName === 'INPUT') return el;
     var input = null;
+    var forId = (el.getAttribute) ? el.getAttribute('for') : '';
+    if (forId) {
+      try { input = DOC.querySelector('input[id="' + forId + '"]'); } catch (e) { input = null; }
+      if (input) return input;
+    }
     try { input = el.querySelector ? el.querySelector('input[type="radio"],input[type="checkbox"]') : null; } catch (e) {}
-    if (!input && el.parentNode && el.parentNode.querySelector) {
-      try { input = el.parentNode.querySelector('input[type="radio"],input[type="checkbox"]'); } catch (e) {}
+    if (!input && el.parentNode && el.parentNode.querySelectorAll) {
+      var siblings = [];
+      try { siblings = el.parentNode.querySelectorAll('input[type="radio"],input[type="checkbox"]'); } catch (e) { siblings = []; }
+      // 同容器有多个选项时不能瞎猜点哪个
+      if (siblings.length === 1) input = siblings[0];
     }
     return input || null;
   }

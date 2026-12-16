@@ -31,9 +31,18 @@ function matchToken(el, token) {
   const inner = token.slice(1, -1);
   const eq = inner.indexOf('=');
   if (eq < 0) return el.hasAttribute(inner);
-  const key = inner.slice(0, eq).replace(/[*^$~]$/, '');
+  const rawKey = inner.slice(0, eq);
+  const opMatch = /[~*^$|]$/.exec(rawKey);
+  const op = opMatch ? opMatch[0] : '';
+  const key = op ? rawKey.slice(0, -1) : rawKey;
   const val = inner.slice(eq + 1).replace(/^["']|["']$/g, '');
-  return el.getAttribute(key) === val;
+  const actual = el.getAttribute(key);
+  if (actual == null) return false;
+  if (op === '*') return actual.indexOf(val) >= 0;
+  if (op === '^') return actual.indexOf(val) === 0;
+  if (op === '$') return actual.endsWith(val);
+  if (op === '~') return actual.split(/\s+/).indexOf(val) >= 0;
+  return actual === val;
 }
 
 class FakeElement {
@@ -86,7 +95,10 @@ class FakeElement {
   }
 
   setAttribute(k, v) { this._attrs[String(k)] = String(v); }
-  getAttribute(k) { return (k in this._attrs) ? this._attrs[k] : null; }
+  getAttribute(k) {
+    if (k === 'class') return this.className || null;
+    return (k in this._attrs) ? this._attrs[k] : null;
+  }
   hasAttribute(k) { return k in this._attrs; }
   removeAttribute(k) { delete this._attrs[k]; }
 

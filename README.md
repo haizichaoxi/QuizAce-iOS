@@ -2,7 +2,7 @@
 
 iOS 没有 Android 那样的无障碍服务，不能读别的 App、也不能自动点别的 App。所以这一版走「网页版注入」：内置 WKWebView 打开培训系统，注入脚本直接读页面 DOM 的题干/选项，匹配本地题库，在页面内浮动面板显示答案，可选自动点选。
 
-**不需要 Mac**：用 GitHub Actions 的 `macos-14` runner 构建未签名 IPA，本地用 Sideloadly / AltStore 签名安装即可。
+**不需要 Mac**：用 GitHub Actions 的 `macos-15` runner 构建未签名 IPA，本地用 Sideloadly / AltStore 签名安装即可。（`macos-14` 已停止供应，请求它的任务会被 GitHub 直接取消，所以这里固定用 `macos-15`。）
 
 ## 功能
 
@@ -11,6 +11,7 @@ iOS 没有 Android 那样的无障碍服务，不能读别的 App、也不能自
 - 自动答题：点正确选项 → 点`确定/提交` → 点`下一题`，每步间隔 800ms，可被`暂停`打断。
 - 题库匹配：题干归一化 + bigram 相似度，答非所问时宁可显示「未命中」也不乱点；同一题干对应多套选项时按屏幕选项集挑最吻合的一条。
 - 题型：单选、多选（`A;B;C` / `ACD`）、判断（答案写作`对/错`、`是/否`、`正确/错误`、`√/×` 都能对应）。
+- **字母与文本分行**（如 `A.` 与选项文字是两个 div）也能解析；选项行末尾粘连的「错题集/确定」等按钮文字会被剔除；`label[for]` 关联的 radio 能精确定位，不会点错选项。
 - **iframe**：脚本注入所有 frame。培训系统把题目放在 iframe 里时，子 frame 把题干/选项 `postMessage` 给顶层，顶层负责匹配与面板，点选指令再转发回子 frame。
 - 防卡死：处理页面的 `alert/confirm/prompt`，避免系统弹一句提示就把答题流程挂住。
 - 题库持久化：导入后存 `Application Support/bank.json`，每次页面加载自动推进页面脚本。
@@ -26,7 +27,7 @@ QuizAce/Info.plist               含 ATS 放宽（培训系统常是 http/自签
 tools/bank2json.py               xlsx / QACE1 .dat → bank.json
 tools/embed_js.py                inject.js → InjectJS.swift（带反向校验）
 tools/dom-shim.js                极简 DOM 仿真，供本地跑注入脚本
-tools/selftest.js                inject.js 自测：73 项
+tools/selftest.js                inject.js 自测：80 项
 tools/swift_sanity.js            Swift 源码括号/字符串结构自检（没有 Xcode 时的兜底）
 tools/publish_github.ps1         无 git 也能发布：REST API 建仓/上传/触发/下载 IPA
 data/sample-bank.json            内置示例题库（2623 题，可直接导入试跑）
@@ -98,7 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish_github.ps1 -To
 
 ```bash
 node --check QuizAce/inject.js     # 语法
-node tools/selftest.js             # 73 项：匹配、解析、面板、自动点选、iframe 中继、.dat、异常输入、性能
+node tools/selftest.js             # 80 项：匹配、解析、面板、自动点选、iframe 中继、.dat、异常输入、性能
 node tools/swift_sanity.js         # Swift 括号/字符串结构
 python3 tools/embed_js.py          # 改完 inject.js 后必须重新生成 InjectJS.swift
 ```
@@ -119,6 +120,12 @@ python3 tools/embed_js.py          # 改完 inject.js 后必须重新生成 Inje
 - **点选**：优先点 `input[type=radio/checkbox]`；没有的话再派发 `pointerdown→mousedown→pointerup→mouseup→click` 事件序列，兼容 React/Vue。
 - **iframe 协议**：`postMessage({tag:'__quizace_v2__', kind:'parsed'|'cmd'})`，子 frame 上报 `{stem, options}`，顶层回发 `{action:'click'|'button'}`；中间层会继续向上转发、向下派发，支持多层嵌套。
 - **可调参数**：`inject.js` 顶部的 `CONFIG`（阈值、自动间隔、扫描间隔），或控制台执行 `QZA.setThreshold(0.8)` / `QZA.setGap(1200)`。
+
+## 已验证（GitHub Actions 实跑）
+
+- 运行环境 `macos-15` + Xcode 16（`DTSDKName=iphoneos18.5`），日志中出现 `通过 80 项`（注入脚本自测）与 `** BUILD SUCCEEDED **`。
+- 产物 `QuizAce-unsigned.ipa` 约 64 KB：`Payload/QuizAce.app/QuizAce`（arm64，242 KB）+ `Info.plist`（`MinimumOSVersion 15.0`、`CFBundleIdentifier com.dsh.quizace.web`、`NSAllowsArbitraryLoads`），未签名，可直接交给 Sideloadly / AltStore。
+- 可执行文件内可检索到 `__quizace_v2__`、`window.QZA`、`qza_bank_v1`，确认注入脚本已编进 IPA。
 
 ## 已知限制
 
